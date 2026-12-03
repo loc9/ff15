@@ -146,15 +146,11 @@ function caseArt(cs){
 }
 
 /* ---------- estado ---------- */
-const sellers=()=>{const u=(typeof S!=='undefined'&&S&&S.users?S.users:[]).filter(x=>!x.ban).map(x=>x.n);return u.length?u:['ff15']};
+const sellers=()=>{const u=(S&&S.board?S.board:[]).map(x=>x.n);return u.length?u:['ff15']};
 const BCOL=['#ff8a6e','#f5c542','#7cf7ff','#a98bff','#4cc38a','#ff6fb5','#6fd3ff','#e6c79a','#b9c4cf','#ffb36b','#8be38b','#ff9e9e'];
 const colOf=n=>{let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;return BCOL[h%BCOL.length]};
-function newListing(seller,m){
-  const r=pickW([0,14,34,32,16,4]),c=pick(CAT.filter(x=>x.r===r)),it=old(c.id,m),v=c.base,auc=Math.random()<.4;
-  return {id:'L'+(uc++).toString(36),it,seller:seller||pick(sellers()),type:auc?'leilao':'fixo',price:Math.max(1,Math.round(v*(auc?rand(.5,.8):rand(.85,1.35)))),ends:Date.now()+(auc?rand(45,900):rand(900,5400))*1e3,bids:auc?Math.floor(rand(0,6)):0,top:null};
-}
 function DEF(){
-  const minted={};CAT.forEach(c=>minted[c.id]=Math.max(1,Math.floor(c.sup*rand(.3,.7))));
+  const minted={};CAT.forEach(c=>minted[c.id]=Math.round(c.sup*.5));
   return {
   itemCfg:{},role:'guest',acct:null,bal:0,inv:[],tx:[],wag:0,won:0,opened:0,best:null,lastDaily:0,streak:0,lastFree:0,notifs:[],room:'pt',minted,
   cases:[
@@ -170,17 +166,70 @@ function DEF(){
   games:{roleta:{on:true,max:50000},coinflip:{on:true,max:50000}},
   cfg:{fee:5,sell:90,daily:[100,150,200,300,400,600,1000],welcome:1000},
   vip:[{n:'Bronze',min:0,mult:1,disc:0},{n:'Prata',min:10000,mult:1.1,disc:1},{n:'Ouro',min:50000,mult:1.25,disc:2},{n:'Platina',min:150000,mult:1.5,disc:3},{n:'Diamante',min:500000,mult:2,disc:5}],
-  users:[],
-  listings:Array.from({length:22},()=>newListing(null,minted)),
-  ext:[old(3,minted),old(13,minted),old(36,minted)]
+  users:[],listings:[],ext:[],board:[],online:0
   };
 }
-let S;const KEY='ff15-demo-v5';
+let S=DEF();
 const BASE=CAT.map(c=>c.base);
-function applyItemCfg(){CAT.forEach((c,i)=>{const o=S.itemCfg&&S.itemCfg[i];c.base=o?o.v:BASE[i]})}
-function load(){try{const r=localStorage.getItem(KEY);if(r){S=Object.assign(DEF(),JSON.parse(r));return}}catch(e){}S=DEF()}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
-load();applyItemCfg();
+const API='https://ff15-api.700x09.workers.dev';
+let TOKEN='';try{TOKEN=localStorage.getItem('ff15-token')||''}catch(e){}
+function setTok(t){TOKEN=t||'';try{t?localStorage.setItem('ff15-token',t):localStorage.removeItem('ff15-token')}catch(e){}}
+async function api(path,method,body){
+  let r;
+  try{r=await fetch(API+path,{method:method||'GET',headers:Object.assign({'content-type':'application/json'},TOKEN?{authorization:'Bearer '+TOKEN}:{}),body:body?JSON.stringify(body):undefined})}
+  catch(e){throw Object.assign(new Error('Sem ligação ao servidor. Tenta outra vez.'),{status:0})}
+  let d={};try{d=await r.json()}catch(e){}
+  if(r.status===401&&TOKEN){setTok('');S=DEF();render();renderChat()}
+  if(!r.ok)throw Object.assign(new Error(d.erro||'Erro de rede'),{status:r.status});
+  return d;
+}
+let FEED=[];
+const CHAT={pt:[],en:[],es:[],int:[]};
+let lastNotif=0;
+function applySnap(d){
+  if(!d)return;
+  if(d.items)d.items.forEach(([id,base,m])=>{if(CAT[id]){CAT[id].base=base;S.minted[id]=m}});
+  if(d.cases)S.cases=d.cases;if(d.cfg)S.cfg=d.cfg;if(d.vip)S.vip=d.vip;if(d.games)S.games=d.games;
+  if(d.me){
+    S.role=d.me.role==='admin'?'admin':'player';S.acct={name:d.me.name,email:d.me.email};
+    S.bal=d.me.bal;S.wag=d.me.wag;S.won=d.me.won;S.opened=d.me.opened;S.streak=d.me.streak;S.lastDaily=d.me.lastDaily;S.lastFree=d.me.lastFree;
+    S.inv=d.inv||[];S.notifs=d.notifs||[];
+    if(d.ext)S.ext=d.ext;if(d.tx)S.tx=d.tx;
+    if(d.me.role==='admin'){if(d.users)S.users=d.users.map(u=>({id:u.id,n:u.name,email:u.email,bal:u.bal,wag:u.wag,ban:!!u.ban,items:u.items,role:u.role}))}else S.users=[];
+  }else{S.role='guest';S.acct=null;S.bal=0;S.wag=0;S.won=0;S.opened=0;S.inv=[];S.ext=[];S.tx=[];S.notifs=[];S.users=[]}
+  if(d.listings)S.listings=d.listings;
+  if(d.board)S.board=d.board;
+  if(d.feed)FEED=d.feed;
+  if(d.chat)for(const r in d.chat)CHAT[r]=d.chat[r];
+  if(d.online!=null)S.online=d.online;
+  hdr();
+}
+async function fullSync(){try{const d=await api('/api/sync');applySnap(d);render();renderChat();lastNotif=(S.notifs[0]||{t:0}).t}catch(e){render();renderChat()}}
+let polling=false,lastChatId=-1;
+async function poll(force){
+  if(polling||UI.spinning||(document.hidden&&!force))return;polling=true;
+  try{
+    const d=await api('/api/sync?live=1&room='+S.room);
+    if(UI.spinning)return;
+    const before=(CHAT[S.room][CHAT[S.room].length-1]||{}).id;
+    applySnap(d);
+    S.notifs.filter(n=>!n.read&&n.t>lastNotif).reverse().forEach(n=>toast(n.txt));
+    if(S.notifs[0])lastNotif=Math.max(lastNotif,S.notifs[0].t);
+    const after=(CHAT[S.room][CHAT[S.room].length-1]||{}).id;
+    if(before!==after||force)renderChat();
+    softRefresh();
+  }catch(e){}
+  finally{polling=false}
+}
+function softRefresh(){
+  if($('#ov').innerHTML)return;
+  const a=document.activeElement;if(a&&a.matches&&a.matches('input,select,textarea')&&$('#main').contains(a))return;
+  if(UI.route==='inicio')refresh('pulls',()=>FEED.length?FEED.map(pullHTML).join(''):'<p class="mut empty">Ainda sem saques. Abre uma caixa para aparecer aqui.</p>'),refresh('endl',endingHTML);
+  else if(UI.route==='ranking'||UI.route==='vip'||UI.route==='perfil'||UI.route==='carteira')render();
+  else if(UI.route==='market'&&(UI.mtab==='comprar'||UI.mtab==='leiloes'))refresh('mlist',mlistHTML);
+  else if(UI.route==='market'&&UI.mtab==='vender')render();
+}
+function save(){}
 
 const UI={mrange:30,mview:0,confirmRecycle:false,cf:{q:'',r:-1,box:'',own:'tenho',sort:'rar'},route:'inicio',cs:'diaria',game:'roleta',mtab:'comprar',f:{q:'',r:-1,type:'',sort:'fim',min:'',max:'',notmine:false},atab:'cofres',txf:'',more:false,bell:false,slide:0,spinning:false,fast:false,rlBet:null,bet:10,cfSide:'ff',cfRot:0,rlHist:[3,0,12,9,5,14,1,8,6,11],confirmReset:false};
 const ROUTES=['inicio','cofres','colecao','jogos','market','ranking','vip','perfil','carteira','faq','admin'];
@@ -195,8 +244,8 @@ const dailyReady=()=>Date.now()-S.lastDaily>=DAY;
 const freeReady=()=>Date.now()-S.lastFree>=DAY;
 function cd(ms){ms=Math.max(0,ms);const s=Math.floor(ms/1e3),h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}h ${String(m).padStart(2,'0')}m`:`${m}m ${String(x).padStart(2,'0')}s`}
 function ago(t){const s=(Date.now()-t)/1e3;return s<45?'agora mesmo':s<3600?`há ${Math.round(s/60)} min`:`há ${Math.round(s/3600)} h`}
-function tx(tipo,desc,amt){S.bal=Math.round((S.bal+amt)*100)/100;S.tx.unshift({t:Date.now(),tipo,desc,amt,bal:S.bal});S.tx.length=Math.min(S.tx.length,250);save();hdr()}
-function notify(txt){S.notifs.unshift({t:Date.now(),txt,read:false});S.notifs.length=Math.min(S.notifs.length,30);save();hdr()}
+
+
 function toast(m,bad){const d=document.createElement('div');d.className='toast'+(bad?' bad':'');d.textContent=m;$('#toasts').appendChild(d);setTimeout(()=>d.remove(),3200)}
 function need(){if(!logged()){openAuth('reg');return false}return true}
 
@@ -280,10 +329,7 @@ function endingHTML(){
   const l=S.listings.filter(x=>x.type==='leilao').sort((a,b)=>a.ends-b.ends).slice(0,4);
   return l.map(x=>{const c=CAT[x.it.id];return `<button class="endi" data-act="go:market:leiloes"><div class="thumb">${card(x.it)}</div><div><b>${esc(nm(x.it))}</b><span class="r${c.r} rc" style="font-size:14px">${RAR[c.r].n}${x.bids?` · ${x.bids} lances`:''}</span><div class="mono" style="font-size:17px;margin-top:4px">${fmt(x.price)} ◆</div><div class="ends" data-ends="${x.ends}">${cd(x.ends-Date.now())}</div></div></button>`}).join('')||'<div class="empty">Sem leilões a acabar.</div>';
 }
-function board(){
-  const me=logged()?[{n:(S.acct?.name||'Tu')+' (tu)',wag:S.wag,items:S.inv.length,me:1}]:[];
-  return S.users.filter(u=>!u.ban).map(u=>({n:u.n,wag:u.wag,items:u.items})).concat(me).sort((a,b)=>b.wag-a.wag);
-}
+function board(){return S.board.map(b=>({n:b.n,wag:b.wag,tw:b.tw,items:b.items,me:b.me}))}
 function podium(){
   const b=board();if(!b.length)return '<p class="mut empty">Ainda sem jogadores. Os utilizadores aparecem aqui assim que existirem.</p>';
   while(b.length<3)b.push({n:'—',wag:0,items:0,empty:1});const t=[b[1],b[0],b[2]],cls=['p2','p1','p3'],num=[2,1,3];
@@ -405,8 +451,8 @@ function txTable(t){
 
 P.ranking=()=>{
   const b=board();
-  return `<section><div class="eyebrow">Leaderboard</div><h2 style="margin:8px 0 6px">Ranking semanal</h2><p class="mut">Ordenado pelo total apostado esta semana.</p>${podium()}</section>
-  <section><div class="tbl-w"><table><thead><tr><th>#</th><th>Jogador</th><th>VIP</th><th class="num">Apostado</th><th class="num">Itens</th></tr></thead><tbody>${b.map((u,i)=>`<tr ${u.me?'style="background:#161c33"':''}><td class="mono">${i+1}</td><td><span class="who"><span class="a" style="background:${colOf(u.n)}">${esc(u.n[0].toUpperCase())}</span><span>${esc(u.n)}</span></span></td><td><span style="color:${vipColor(u.wag)}">${vipOf(u.wag).n}</span></td><td class="num">◆ ${fmt(u.wag)}</td><td class="num">${fmt(u.items)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  return `<section><div class="eyebrow">Leaderboard</div><h2 style="margin:8px 0 6px">Ranking semanal</h2><p class="mut">Ordenado pelo total apostado esta semana. Repõe-se à segunda-feira.</p>${podium()}</section>
+  <section><div class="tbl-w"><table><thead><tr><th>#</th><th>Jogador</th><th>VIP</th><th class="num">Apostado</th><th class="num">Itens</th></tr></thead><tbody>${b.map((u,i)=>`<tr ${u.me?'style="background:#161c33"':''}><td class="mono">${i+1}</td><td><span class="who"><span class="a" style="background:${colOf(u.n)}">${esc(u.n[0].toUpperCase())}</span><span>${esc(u.n)}</span></span></td><td><span style="color:${vipColor(u.tw||0)}">${vipOf(u.tw||0).n}</span></td><td class="num">◆ ${fmt(u.wag)}</td><td class="num">${fmt(u.items)}</td></tr>`).join('')}</tbody></table></div></section>`;
 };
 
 P.vip=()=>{
@@ -465,13 +511,11 @@ P.admin=()=>{
   }else if(t==='jogos'){
     body=`<div class="mini" style="max-width:640px">${[['roleta','Roleta'],['coinflip','Coinflip']].map(([k,n])=>`<div class="mini-i"><div><b>${n}</b><span class="mut" style="font-size:14px">${S.games[k].on?'Ligado':'Desligado'}</span></div><label class="lbl">Aposta máx.</label><input class="inp sm mono" id="gm-${k}" type="number" value="${S.games[k].max}"><button class="btn ${S.games[k].on?'ghost':'ok'} sm" data-act="gtog:${k}">${S.games[k].on?'Desligar':'Ligar'}</button><button class="btn light sm" data-act="gsave:${k}">Guardar</button></div>`).join('')}</div>`;
   }else if(t==='users'){
-    const me=`<tr style="background:#161c33"><td>${esc(S.acct?.name||'Admin')} (tu)</td><td><input class="inp sm mono" id="ub-me" type="number" value="${Math.round(S.bal)}"></td><td class="num">◆ ${fmt(S.wag)}</td><td>${vipOf(S.wag).n}</td><td><span class="st okk">Ativo</span></td><td><button class="btn light sm" data-act="ubal:me">Guardar saldo</button></td></tr>`;
-    const add=`<form id="addUser" class="row" style="gap:10px;margin-bottom:16px;flex-wrap:wrap;align-items:end"><div><label class="lbl">Nome</label><input class="inp sm" id="au-n" maxlength="24" required placeholder="ex.: rita.xp"></div><div><label class="lbl">Saldo ◆</label><input class="inp sm mono" id="au-b" type="number" min="0" value="1000"></div><div><label class="lbl">Total apostado ◆</label><input class="inp sm mono" id="au-w" type="number" min="0" value="0"></div><button class="btn acc sm">Adicionar utilizador</button></form>`;
-    body=add+`<div class="tbl-w"><table><thead><tr><th>Utilizador</th><th>Saldo ◆</th><th class="num">Apostado</th><th>VIP</th><th>Estado</th><th></th></tr></thead><tbody>${me}${S.users.map((u,i)=>`<tr><td>${esc(u.n)}</td><td><input class="inp sm mono" id="ub-${i}" type="number" value="${u.bal}"></td><td class="num">◆ ${fmt(u.wag)}</td><td>${vipOf(u.wag).n}</td><td><span class="st ${u.ban?'ban':'okk'}">${u.ban?'Banido':'Ativo'}</span></td><td class="row" style="flex-wrap:nowrap"><button class="btn light sm" data-act="ubal:${i}">Guardar saldo</button><button class="btn ghost sm" data-act="uban:${i}">${u.ban?'Reativar':'Banir'}</button><button class="btn ghost sm" data-act="udel:${i}">Remover</button></td></tr>`).join('')}</tbody></table></div>`;
+    body=`<p class="mut" style="margin-bottom:14px">Os utilizadores são contas reais, registadas na base de dados. Para criar um administrador, muda o campo role no D1.</p><div class="tbl-w"><table><thead><tr><th>Utilizador</th><th>Email</th><th>Saldo ◆</th><th class="num">Apostado</th><th class="num">Itens</th><th>VIP</th><th>Estado</th><th></th></tr></thead><tbody>${S.users.map((u,i)=>`<tr ${u.n===S.acct?.name?'style="background:#161c33"':''}><td>${esc(u.n)}${u.role==='admin'?' <span class="tag">admin</span>':''}</td><td class="mut">${esc(u.email)}</td><td><input class="inp sm mono" id="ub-${i}" type="number" value="${u.bal}"></td><td class="num">◆ ${fmt(u.wag)}</td><td class="num">${fmt(u.items)}</td><td>${vipOf(u.wag).n}</td><td><span class="st ${u.ban?'ban':'okk'}">${u.ban?'Banido':'Ativo'}</span></td><td class="row" style="flex-wrap:nowrap"><button class="btn light sm" data-act="ubal:${i}">Guardar saldo</button>${u.n===S.acct?.name?'':`<button class="btn ghost sm" data-act="uban:${i}">${u.ban?'Reativar':'Banir'}</button>`}</td></tr>`).join('')}</tbody></table></div>`;
   }else{
     body=`<div class="two"><div class="panel form"><h3>Taxas e preços</h3><label>Taxa do market (%)<input class="inp mono" id="cf-fee" type="number" step="0.5" value="${S.cfg.fee}"></label><label>Venda instantânea (% do valor)<input class="inp mono" id="cf-sell" type="number" value="${S.cfg.sell}"></label><label>Bónus de boas-vindas ◆<input class="inp mono" id="cf-wel" type="number" value="${S.cfg.welcome}"></label><label>Recompensa diária, dias 1 a 7<div class="row">${S.cfg.daily.map((d,i)=>`<input class="inp sm mono" id="cf-d${i}" type="number" value="${d}" style="width:70px">`).join('')}</div></label><button class="btn acc" data-act="cfsave" style="align-self:flex-start">Guardar</button></div>
     <div class="panel form"><h3>Níveis VIP</h3>${S.vip.map((l,i)=>`<div class="row"><b style="width:90px;color:${VIPC[i]}">${l.n}</b><label style="flex-direction:row;align-items:center">desde<input class="inp sm mono" id="vm-${i}" type="number" value="${l.min}" ${i===0?'disabled':''}></label><label style="flex-direction:row;align-items:center">x<input class="inp sm mono" id="vx-${i}" type="number" step="0.05" value="${l.mult}" style="width:70px"></label><label style="flex-direction:row;align-items:center">−<input class="inp sm mono" id="vd-${i}" type="number" value="${l.disc}" style="width:60px">%</label></div>`).join('')}<button class="btn acc" data-act="vipsave" style="align-self:flex-start">Guardar VIP</button>
-    <h3 style="margin-top:14px">Demonstração</h3><div class="row"><button class="btn ghost" data-act="resettimers">Repor diário e caixa grátis</button><button class="btn ghost" data-act="resetall" style="color:var(--bad)">${UI.confirmReset?'Confirmar: apagar tudo':'Apagar dados da demo'}</button></div></div></div>`;
+    <h3 style="margin-top:14px">Teste</h3><div class="row"><button class="btn ghost" data-act="resettimers">Repor o meu diário e caixa grátis</button></div></div></div>`;
   }
   return `<div class="only-pc empty" style="padding:50px 20px"><h2 style="margin-bottom:10px">Backoffice só no PC</h2><p>Abre o ff15 num ecrã maior para gerir caixas, objetos, utilizadores e taxas.</p></div>
   <div class="adm-wrap" style="display:flex;flex-direction:column;gap:22px"><section><div class="eyebrow">Backoffice</div><h2 style="margin:8px 0 18px">Backoffice</h2>
@@ -593,6 +637,7 @@ function go(r,sub){
   document.body.classList.remove('chat-open');
   try{history.replaceState(null,'','#'+r)}catch(e){}
   render();window.scrollTo(0,0);
+  if(['carteira','admin','market','perfil'].includes(r)&&TOKEN)api('/api/sync').then(d=>{applySnap(d);if(UI.route===r&&!$('#ov').innerHTML)render()}).catch(()=>{});
 }
 function render(){
   $('#main').innerHTML=P[UI.route]();
@@ -608,67 +653,57 @@ function openAuth(mode){
   const reg=mode==='reg';
   modal(`<div class="eyebrow">${reg?'Registo':'Login'}</div><h2 style="margin:8px 0 18px">${reg?'Criar conta':'Entrar'}</h2>
   <form class="form" id="authForm" data-mode="${mode}">${reg?'<label>Nome de utilizador<input class="inp" id="aName" required maxlength="18" placeholder="ex.: tiago15"></label>':''}
-  <label>Email<input class="inp" id="aMail" type="email" required placeholder="nome@exemplo.pt"></label><label>Palavra-passe<input class="inp" id="aPw" type="password" required minlength="4"></label>
+  <label>Email<input class="inp" id="aMail" type="email" required placeholder="nome@exemplo.pt"></label><label>Palavra-passe<input class="inp" id="aPw" type="password" required minlength="6"></label>
   ${reg?'<label>Data de nascimento<input class="inp" id="aBirth" type="date" required></label><label class="chk" style="flex-direction:row"><input type="checkbox" id="aTerms" required> Confirmo que tenho 18 anos ou mais e aceito as regras do ff15.</label>':''}
   <div class="err" id="aErr"></div><button class="btn acc lg">${reg?`Criar conta e receber ◆ ${S.cfg.welcome}`:'Entrar'}</button>
   <p class="mut" style="text-align:center">${reg?'Já tens conta? <button type="button" class="link" data-act="auth:login">Entrar</button>':'Ainda não tens conta? <button type="button" class="link" data-act="auth:reg">Criar conta</button>'}</p></form>`);
 }
-function doAuth(f){
-  const mode=f.dataset.mode,err=$('#aErr'),mail=$('#aMail').value.trim();
+async function doAuth(f){
+  const mode=f.dataset.mode,err=$('#aErr'),mail=$('#aMail').value.trim().toLowerCase(),pw=$('#aPw').value;
+  const btn=f.querySelector('button.btn');
+  let body={email:mail,password:pw};
   if(mode==='reg'){
     const b=new Date($('#aBirth').value);
     if(isNaN(b)){err.textContent='Indica a data de nascimento.';return}
     const now=new Date();let age=now.getFullYear()-b.getFullYear();const m=now.getMonth()-b.getMonth();if(m<0||(m===0&&now.getDate()<b.getDate()))age--;
     if(age<18){err.textContent=`Tens ${Math.max(age,0)} anos. O ff15 é só para maiores de 18.`;return}
-    const fresh=!S.acct;
-    S.acct={name:$('#aName').value.trim()||'jogador',email:mail};S.role='player';
-    if(fresh){tx('item','Bónus de boas-vindas',S.cfg.welcome);starter()}
-    notify('Conta criada. Bem-vindo ao ff15!');toast(`Conta criada. Recebeste ◆ ${S.cfg.welcome}.`);
-  }else{
-    if(!S.acct){S.acct={name:mail.split('@')[0].slice(0,18)||'jogador',email:mail};tx('item','Bónus de boas-vindas',S.cfg.welcome)}
-    S.role='player';toast('Sessão iniciada.');
+    body={name:$('#aName').value.trim(),email:mail,password:pw,birth:$('#aBirth').value};
   }
-  save();closeModal();render();
+  err.textContent='';if(btn)btn.disabled=true;
+  try{
+    const r=await api(mode==='reg'?'/api/register':'/api/login','POST',body);setTok(r.token);
+    const d=await api('/api/sync');applySnap(d);lastNotif=(S.notifs[0]||{t:0}).t;
+    closeModal();render();renderChat();
+    toast(mode==='reg'?`Conta criada. Recebeste ◆ ${S.cfg.welcome}.`:'Sessão iniciada.');
+  }catch(e){err.textContent=e.message;if(btn)btn.disabled=false}
 }
-function starter(){['Mochila Eastpak Padded','Casio F-91W','Porta-chaves Ferrari','Meias Nike','Cabo USB-C'].map(n=>mint(idOf(n))).filter(Boolean).forEach(i=>S.inv.push(i))}
-function setRole(r){
-  if(r!=='guest'&&!S.acct){S.acct={name:r==='admin'?'admin':'jogador_demo',email:r==='admin'?'admin@ff15.pt':'demo@ff15.pt'};tx('item','Bónus de boas-vindas',S.cfg.welcome);starter()}
-  S.role=r;save();
-  if(UI.route==='admin'&&r!=='admin')UI.route='inicio';
-  render();toast(r==='guest'?'A ver como convidado':r==='admin'?'A ver como administrador':'A ver como jogador');
-}
-
 /* ---------- diário ---------- */
-function claimDaily(){
+async function claimDaily(){
   if(!need())return;if(!dailyReady())return toast('A recompensa ainda não está pronta.',1);
-  S.streak=(Date.now()-S.lastDaily<2*DAY)?S.streak%7+1:1;
-  const amt=Math.round(S.cfg.daily[S.streak-1]*vipOf(S.wag).mult);
-  S.lastDaily=Date.now();tx('diario',`Recompensa diária · dia ${S.streak}`,amt);
-  toast(`Recebeste ◆ ${amt} (dia ${S.streak} de 7)`);render();
+  try{const r=await api('/api/daily','POST');applySnap(r.snap);toast(`Recebeste ◆ ${r.amt} (dia ${r.streak} de 7)`);render()}catch(e){toast(e.message,1)}
 }
 
 /* ---------- cofres ---------- */
-function openCase(id){
+async function openCase(id){
   if(!need()||UI.spinning)return;
   const cs=S.cases.find(c=>c.id===id);if(!cs)return;
-  if(cs.free){if(!freeReady())return toast('A caixa grátis volta em '+cd(DAY-(Date.now()-S.lastFree)),1);S.lastFree=Date.now()}
-  else{if(S.bal<cs.price)return toast(`Saldo insuficiente. Precisas de ◆ ${fmt(cs.price)}.`,1);tx('cofre','Abertura '+cs.name,-cs.price);S.wag+=cs.price}
+  if(cs.free){if(!freeReady())return toast('A caixa grátis volta em '+cd(DAY-(Date.now()-S.lastFree)),1)}
+  else if(S.bal<cs.price)return toast(`Saldo insuficiente. Precisas de ◆ ${fmt(cs.price)}.`,1);
+  UI.spinning=true;
+  let r;try{r=await api('/api/open','POST',{case:id})}catch(e){UI.spinning=false;return toast(e.message,1)}
   if(UI.route!=='cofres'||UI.cs!==id){UI.cs=id;go('cofres')}
-  const win=mint(rollId(cs));
+  const win=r.item;
   const items=Array.from({length:60},(_,i)=>i===50?win:rollItem(cs));
   const reel=$('#reel'),btn=$('#openBtn');
   reel.style.transition='none';reel.style.transform='translateX(0)';reel.innerHTML=items.map(tileHTML).join('');
   const tw=reel.firstElementChild.getBoundingClientRect().width+8,cw=reel.parentElement.clientWidth;
   const off=50*tw+tw/2-cw/2+rand(-tw*.38,tw*.38),dur=UI.fast?1200:5600;
-  UI.spinning=true;if(btn)btn.disabled=true;
+  if(btn)btn.disabled=true;
   void reel.offsetWidth;
   reel.style.transition=`transform ${dur}ms cubic-bezier(.08,.72,.12,1)`;reel.style.transform=`translateX(${-off}px)`;
   setTimeout(()=>{
-    UI.spinning=false;S.opened++;S.inv.push(win);
-    const c=CAT[win.id];
-    S.best=S.best&&val(S.best)>=val(win)?S.best:win;
-    if(c.r>=3){FEED.unshift({u:S.acct.name,it:win,t:Date.now()});FEED.length=Math.min(FEED.length,14)}
-    save();hdr();showWin(win,cs);
+    UI.spinning=false;applySnap(r.snap);
+    showWin(win,cs);
     const b=$('#openBtn');if(b){b.disabled=cs.free&&!freeReady();b.textContent=cs.free?(freeReady()?'Abrir grátis':'Disponível em '+cd(DAY)):`Abrir por ◆ ${fmt(cs.price)}`}
   },dur+150);
 }
@@ -678,10 +713,8 @@ function showWin(it,cs){
   <div class="row" style="justify-content:center"><button class="btn gold" data-act="close">Guardar no inventário</button><button class="btn ghost" data-act="qsell:${it.u}">Vender por ◆ ${fmt(sp)}</button></div>
   ${cs&&!cs.free?`<button class="link" data-act="again:${cs.id}">Abrir outro por ◆ ${fmt(cs.price)}</button>`:''}</div>`);
 }
-function quickSell(u){
-  const i=S.inv.findIndex(x=>x.u===u);if(i<0)return;const it=S.inv[i],sp=Math.round(val(it)*S.cfg.sell/100);
-  S.inv.splice(i,1);tx('item',`Venda instantânea · ${nm(it)}`,sp);toast(`Vendido por ◆ ${sp}`);closeModal();
-  if(['perfil','market','carteira'].includes(UI.route))render();
+async function quickSell(u){
+  try{const r=await api('/api/qsell','POST',{u});applySnap(r.snap);toast(`Vendido por ◆ ${r.amt}`);closeModal();if(['perfil','market','carteira','colecao'].includes(UI.route))render()}catch(e){toast(e.message,1)}
 }
 
 /* ---------- jogos ---------- */
@@ -693,41 +726,42 @@ function takeBet(game){
   if(!(b>0))return toast('Indica um valor de aposta.',1),0;
   if(b>S.games[game].max)return toast(`A aposta máxima é ◆ ${fmt(S.games[game].max)}.`,1),0;
   if(b>S.bal)return toast('Saldo insuficiente.',1),0;
-  tx('jogo',`Aposta ${game==='roleta'?'roleta':'coinflip'}`,-b);S.wag+=b;return b;
+  return b;
 }
 function setRoulette(idx,anim,dur){
   const tr=$('#rtrack');if(!tr)return;const cw=tr.parentElement.clientWidth,step=72;
   const off=idx*step+33-cw/2+(anim?rand(-26,26):0);
   tr.style.transition=anim?`transform ${dur}ms cubic-bezier(.1,.7,.12,1)`:'none';tr.style.transform=`translateX(${-off}px)`;
 }
-function spin(){
+async function spin(){
   if(UI.spinning)return;if(!need())return;
   if(!UI.rlBet)return toast('Escolhe vermelho, verde ou preto.',1);
   const b=takeBet('roleta');if(!b)return;
-  const n=Math.floor(Math.random()*15),dur=UI.fast?1500:5200,bet=UI.rlBet;
   UI.spinning=true;const btn=$('#spinBtn');if(btn)btn.disabled=true;
+  let r;try{r=await api('/api/roulette','POST',{color:UI.rlBet,amount:b})}catch(e){UI.spinning=false;if(btn)btn.disabled=false;return toast(e.message,1)}
+  const n=r.n,dur=UI.fast?1500:5200;
   setRoulette(9*15+ORDER.indexOf(n),true,dur);
   setTimeout(()=>{
-    UI.spinning=false;UI.rlHist.unshift(n);UI.rlHist.length=10;
-    const c=rcol(n),win=c===bet,mult=c==='g'?14:2;
-    if(win){tx('jogo',`Ganho roleta · ${n}`,b*mult);S.won+=b*mult-b;toast(`Saiu ${n}. Ganhaste ◆ ${fmt(b*mult)}!`)}else toast(`Saiu ${n}. Perdeste ◆ ${fmt(b)}.`,1);
-    save();
+    UI.spinning=false;UI.rlHist.unshift(n);UI.rlHist.length=10;applySnap(r.snap);
+    if(r.win)toast(`Saiu ${n}. Ganhaste ◆ ${fmt(r.payout)}!`);else toast(`Saiu ${n}. Perdeste ◆ ${fmt(b)}.`,1);
     refresh('rhist',()=>`<span class="lbl" style="margin-right:4px">Últimos</span>`+UI.rlHist.map(x=>`<span class="c-${rcol(x)}">${x}</span>`).join(''));
     setRoulette(2*15+ORDER.indexOf(n),false);
     const bt=$('#spinBtn');if(bt)bt.disabled=false;
   },dur+120);
 }
-function flip(){
+async function flip(){
   if(UI.spinning)return;if(!need())return;
   const b=takeBet('coinflip');if(!b)return;
-  const res=Math.random()<.5?'ff':'15',side=UI.cfSide;
-  let t=UI.cfRot+1800;const face=r=>(Math.round(r/180)%2===0)?'ff':'15';if(face(t)!==res)t+=180;UI.cfRot=t;
-  const coin=$('#coin');UI.spinning=true;const btn=$('#flipBtn');if(btn)btn.disabled=true;
+  UI.spinning=true;const btn=$('#flipBtn');if(btn)btn.disabled=true;
+  let r;try{r=await api('/api/coinflip','POST',{side:UI.cfSide,amount:b})}catch(e){UI.spinning=false;if(btn)btn.disabled=false;return toast(e.message,1)}
+  const res=r.res;
+  let t=UI.cfRot+1800;const face=x=>(Math.round(x/180)%2===0)?'ff':'15';if(face(t)!==res)t+=180;UI.cfRot=t;
+  const coin=$('#coin');
   if(coin){coin.style.transitionDuration=UI.fast?'.8s':'2.4s';coin.style.transform=`rotateY(${t}deg)`}
   setTimeout(()=>{
-    UI.spinning=false;
-    if(res===side){tx('jogo','Ganho coinflip',b*2);S.won+=b;toast(`Saiu ${res}. Ganhaste ◆ ${fmt(b*2)}!`)}else toast(`Saiu ${res}. Perdeste ◆ ${fmt(b)}.`,1);
-    save();const bt=$('#flipBtn');if(bt)bt.disabled=false;
+    UI.spinning=false;applySnap(r.snap);
+    if(r.win)toast(`Saiu ${res}. Ganhaste ◆ ${fmt(r.payout)}!`);else toast(`Saiu ${res}. Perdeste ◆ ${fmt(b)}.`,1);
+    const bt=$('#flipBtn');if(bt)bt.disabled=false;
   },(UI.fast?800:2400)+100);
 }
 
@@ -739,20 +773,14 @@ function buy(id){
   const c=CAT[x.it.id];
   modal(`<h3 style="margin-bottom:14px">Confirmar compra</h3><div style="max-width:220px;margin:0 auto 16px">${card(x.it)}</div><p style="margin-bottom:18px;text-align:center">${esc(nm(x.it))} por <b>◆ ${fmt(x.price)}</b> a ${esc(x.seller)}.</p><div class="row" style="justify-content:center"><button class="btn gold" data-act="buyok:${x.id}">Comprar por ◆ ${fmt(x.price)}</button><button class="btn ghost" data-act="close">Cancelar</button></div>`);
 }
-function buyOk(id){
-  const i=S.listings.findIndex(l=>l.id===id);if(i<0)return closeModal(),toast('Este anúncio já não existe.',1);
-  const x=S.listings[i];if(S.bal<x.price)return toast('Saldo insuficiente.',1);
-  S.listings.splice(i,1);S.listings.push(newListing());x.it.t=Date.now();S.inv.push(x.it);
-  tx('market',`Compra · ${nm(x.it)}`,-x.price);
-  closeModal();toast('Item comprado. Está no teu inventário.');refresh('mlist',mlistHTML);
+async function buyOk(id){
+  try{const r=await api('/api/buy','POST',{id});applySnap(r.snap);closeModal();toast('Item comprado. Está no teu inventário.');refresh('mlist',mlistHTML)}
+  catch(e){closeModal();toast(e.message,1);poll(true)}
 }
-function bid(id){
+async function bid(id){
   if(!need())return;const x=S.listings.find(l=>l.id===id);if(!x)return;
-  const nb=x.bids?Math.ceil(x.price*1.06)+1:x.price;
-  if(S.bal<nb)return toast('Saldo insuficiente para licitar.',1);
-  tx('market',`Lance · ${nm(x.it)}`,-nb);
-  x.price=nb;x.bids++;x.top='me';if(x.ends-Date.now()<20e3)x.ends=Date.now()+20e3;
-  save();toast(`Licitaste ◆ ${fmt(nb)}. As fichas voltam se fores ultrapassado.`);refresh('mlist',mlistHTML);
+  try{const r=await api('/api/bid','POST',{id});applySnap(r.snap);toast(`Licitaste ◆ ${fmt(r.nb)}. As fichas voltam se fores ultrapassado.`);refresh('mlist',mlistHTML)}
+  catch(e){toast(e.message,1);poll(true)}
 }
 function sellForm(u){
   const it=S.inv.find(i=>i.u===u);if(!it)return;const v=val(it);
@@ -764,18 +792,14 @@ function sellForm(u){
   const upd=()=>{const p=+$('#sPrice').value||0;$('#sNet').textContent=`Valor de referência ◆ ${fmt(v)}. Recebes ◆ ${fmt(p*(1-myFee()/100))} depois da taxa de ${myFee()}%.`};
   $('#sPrice').addEventListener('input',upd);upd();
 }
-function doSell(f){
-  const u=f.dataset.u,i=S.inv.findIndex(x=>x.u===u);if(i<0)return;
-  const auc=$('#st-leilao').classList.contains('on'),p=Math.floor(+$('#sPrice').value);
+async function doSell(f){
+  const u=f.dataset.u,auc=$('#st-leilao').classList.contains('on'),p=Math.floor(+$('#sPrice').value);
   if(!(p>0))return;
-  const it=S.inv.splice(i,1)[0];
-  S.listings.push({id:'L'+(uc++).toString(36),it,seller:'me',type:auc?'leilao':'fixo',price:p,ends:Date.now()+(auc?(+$('#sDur').value)*60e3:DAY),bids:0,top:null});
-  save();closeModal();toast(auc?'Leilão publicado.':'Anúncio publicado.');render();
+  try{const r=await api('/api/list','POST',{u,type:auc?'leilao':'fixo',price:p,dur:+$('#sDur').value});applySnap(r.snap);closeModal();toast(auc?'Leilão publicado.':'Anúncio publicado.');render()}
+  catch(e){toast(e.message,1)}
 }
-function unlist(id){
-  const i=S.listings.findIndex(l=>l.id===id&&l.seller==='me');if(i<0)return;
-  const x=S.listings[i];if(x.type==='leilao'&&x.bids)return toast('Não podes retirar um leilão com lances.',1);
-  S.listings.splice(i,1);S.inv.push(x.it);save();toast('Anúncio retirado. O item voltou ao inventário.');render();
+async function unlist(id){
+  try{const r=await api('/api/unlist','POST',{id});applySnap(r.snap);toast('Anúncio retirado. O item voltou ao inventário.');render()}catch(e){toast(e.message,1);poll(true)}
 }
 function itemMenu(u){
   const it=S.inv.find(i=>i.u===u);if(!it)return;const c=CAT[it.id],sp=Math.round(val(it)*S.cfg.sell/100);
@@ -784,23 +808,7 @@ function itemMenu(u){
 }
 
 /* ---------- feed, chat ---------- */
-const FEED=[];
-function botPull(live){const users=S.users.filter(u=>!u.ban);if(!users.length)return null;const r=pickW([0,0,0,70,24,6]),c=pick(CAT.filter(x=>x.r===r));return {u:pick(users).n,it:live?mint(c.id):old(c.id),t:Date.now()}}
-for(let i=0;i<10;i++){const p=botPull();if(!p)break;p.t=Date.now()-i*rand(20e3,70e3);FEED.push(p)}
-const LINES={
-  pt:['troco Jordan 1 por Yeezy, alguém?','saiu-me um Daytona na caixa rolex!!','alguém troca um Submariner por uma Birkin?','a caixa rolex hoje está a dar tudo','verde na roleta outra vez, inacreditável','quem vende Daytona? pago bem','subi para Ouro no VIP finalmente','boa sorte a todos no diário','só me saem Casios na caixa rolex','tenho uma Rimowa no market, preço justo','preto 5 vezes seguidas, vou no vermelho','já viram o SF90 #2/5 no market?','alguém tem o casaco da Scuderia?','dia 7 da sequência, ◆1000 no bolso'],
-  en:['trading Jinx for Ahri','who has Bel\'Veth? paying well','anyone trading a Submariner?','just hit green x14','gl everyone on the daily','selling a Keepall, dm','ferrari case is hot today','low serial Daytona anyone?'],
-  es:['¿alguien cambia un Rolex?','me salió una Birkin!!','suerte a todos','vendo Tissot PRX','el verde no sale nunca','¿quién tiene el Ferrari Roma?'],
-  int:['gg','ff15 > all','green green green','who has the Birkin?','lol 3 keychains in a row','nice pull']
-};
 const ROOMS=[['pt','🇵🇹','Português'],['en','🇬🇧','English'],['es','🇪🇸','Español'],['int','🌐','Internacional']];
-const CHAT={pt:[],en:[],es:[],int:[]};
-function botMsg(room){
-  const users=S.users.filter(u=>!u.ban);if(!users.length)return null;const u=pick(users).n,m={u,t:Date.now(),txt:pick(LINES[room])};
-  if(Math.random()<.28){const r=pickW([0,0,30,40,22,8]);m.card={it:old(pick(CAT.filter(c=>c.r===r)).id),tag:Math.random()<.5?'A PROCURAR':'A TROCAR'}}
-  return m;
-}
-for(const r in CHAT)for(let i=0;i<6;i++){const m=botMsg(r);if(!m)break;m.t=Date.now()-(6-i)*rand(30e3,90e3);CHAT[r].push(m)}
 function msgHTML(m){
   const tm=new Date(m.t).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'});
   let c='';if(m.card){const k=CAT[m.card.it.id],have=S.inv.some(i=>i.id===k.id);const tagc=m.card.tag==='A PROCURAR'?'#6fd3ff':'var(--gold)';
@@ -811,7 +819,9 @@ function renderChat(){
   $('#rooms').innerHTML=ROOMS.map(([k,f,n])=>`<button class="${S.room===k?'on':''}" data-act="room:${k}"><span aria-hidden="true">${f}</span>${n}</button>`).join('');
   const box=$('#msgs');box.innerHTML=CHAT[S.room].length?CHAT[S.room].slice(-40).map(msgHTML).join(''):'<p class="mut" style="padding:20px;text-align:center">Ainda ninguém escreveu. Sê o primeiro.</p>';box.scrollTop=box.scrollHeight;
 }
-function pushMsg(room,m){if(!CHAT[room].length&&room===S.room)$('#msgs').innerHTML='';CHAT[room].push(m);if(CHAT[room].length>60)CHAT[room].shift();if(room===S.room){const box=$('#msgs'),near=box.scrollHeight-box.scrollTop-box.clientHeight<120;box.insertAdjacentHTML('beforeend',msgHTML(m));if(near||m.me)box.scrollTop=box.scrollHeight}}
+
+
+function adm(path,body,msg){api(path,'POST',body).then(r=>{applySnap(r.snap);toast(msg);render()}).catch(e=>toast(e.message,1))}
 
 /* ---------- eventos ---------- */
 document.addEventListener('click',e=>{
@@ -821,11 +831,11 @@ document.addEventListener('click',e=>{
   if(a!=='more'&&a!=='bell'&&(UI.more||UI.bell)){UI.more=UI.bell=false;hdr()}
   switch(a){
     case 'go':closeModal();go(b,c);break;
-    case 'role':setRole(b);break;
+
     case 'more':UI.more=!UI.more;UI.bell=false;hdr();break;
-    case 'bell':UI.bell=!UI.bell;UI.more=false;if(UI.bell)S.notifs.forEach(n=>n.read=true);save();hdr();break;
+    case 'bell':UI.bell=!UI.bell;UI.more=false;if(UI.bell&&logged()&&S.notifs.some(n=>!n.read)){S.notifs.forEach(n=>n.read=true);api('/api/notifs/read','POST').catch(()=>{})}hdr();break;
     case 'auth':openAuth(b);break;
-    case 'logout':S.role='guest';save();UI.more=UI.bell=false;UI.route='inicio';closeModal();render();toast('Sessão terminada.');break;
+    case 'logout':api('/api/logout','POST').catch(()=>{});setTok('');S=DEF();UI.more=UI.bell=false;UI.route='inicio';closeModal();render();renderChat();fullSync();toast('Sessão terminada.');break;
     case 'close':closeModal();break;
     case 'close-bg':if(e.target===el)closeModal();break;
     case 'slide':UI.slide=+b;refreshHero();break;
@@ -857,32 +867,32 @@ document.addEventListener('click',e=>{
     case 'cfr':UI.cf.r=+b;document.querySelectorAll('[data-act^="cfr:"]').forEach(x=>x.classList.toggle('on',x.dataset.act==='cfr:'+b));refresh('clist',()=>colListHTML());break;
     case 'cfind':closeModal();UI.cf={q:CAT[+b].name,r:-1,box:'',own:'todos',sort:'rar'};go('colecao');break;
     case 'mfind':closeModal();UI.f.q=CAT[+b].name;UI.f.r=-1;UI.f.type='';UI.f.min='';UI.f.max='';UI.f.notmine=false;UI.mtab=S.listings.some(l=>l.it.id===+b&&l.type==='leilao')&&!S.listings.some(l=>l.it.id===+b&&l.type==='fixo')?'leiloes':'comprar';go('market');break;
-    case 'recycle':{if(!UI.confirmRecycle){UI.confirmRecycle=true;render();break}UI.confirmRecycle=false;const own={};S.inv.forEach(i=>(own[i.id]=own[i.id]||[]).push(i));let n=0,tot=0;Object.values(own).forEach(a=>a.sort((x,y)=>x.s-y.s).slice(1).forEach(i=>{n++;tot+=Math.round(val(i)*S.cfg.sell/100);S.inv.splice(S.inv.indexOf(i),1)}));if(n)tx('item',`Reciclagem de ${n} repetidos`,tot);toast(`Vendeste ${n} repetidos por ◆ ${fmt(tot)}.`);render();break}
-    case 'dep':{const i=S.ext.findIndex(x=>x.u===b);if(i<0)break;const it=S.ext.splice(i,1)[0];it.t=Date.now();S.inv.push(it);tx('item',`Depósito · ${nm(it)}`,0);toast('Item depositado no ff15.');render();break}
-    case 'wd':{const i=S.inv.findIndex(x=>x.u===b);if(i<0)break;const it=S.inv.splice(i,1)[0];S.ext.push(it);tx('item',`Levantamento · ${nm(it)}`,0);closeModal();toast('Item levantado para a conta externa.');render();break}
-    case 'room':S.room=b;save();renderChat();break;
+    case 'recycle':{if(!UI.confirmRecycle){UI.confirmRecycle=true;render();break}UI.confirmRecycle=false;api('/api/recycle','POST').then(r=>{applySnap(r.snap);toast(`Vendeste ${r.n} repetidos por ◆ ${fmt(r.tot)}.`);render()}).catch(e=>{toast(e.message,1);render()});break}
+    case 'dep':api('/api/move','POST',{u:b,dir:'dep'}).then(r=>{applySnap(r.snap);toast('Item depositado no ff15.');render()}).catch(e=>toast(e.message,1));break
+    case 'wd':api('/api/move','POST',{u:b,dir:'wd'}).then(r=>{applySnap(r.snap);closeModal();toast('Item levantado para a conta externa.');render()}).catch(e=>toast(e.message,1));break
+    case 'room':S.room=b;renderChat();poll(true);break
     case 'chat':{const open=b==='t'?!document.body.classList.contains('chat-open'):b==='1';document.body.classList.toggle('chat-open',open);if(open){const box=$('#msgs');box.scrollTop=box.scrollHeight}hdr();break}
     case 'atab':UI.atab=b;UI.confirmReset=false;render();break;
-    case 'asave':{const cs=S.cases.find(x=>x.id===b);const o=RAR.map((_,i)=>+$(`#ao-${b}-${i}`).value||0);const s=o.reduce((x,y)=>x+y,0);if(Math.abs(s-100)>.001)return toast(`As probabilidades somam ${+s.toFixed(2)}%. Têm de somar 100%.`,1);cs.odds=o;if(!cs.free)cs.price=Math.max(0,Math.round(+$(`#ap-${b}`).value||0));save();toast(`${cs.name} atualizado.`);render();break}
-    case 'isave':{const c=CAT[+b],v=Math.round(+$('#iv-'+b).value||0);if(v<1)return toast('O valor tem de ser maior que zero.',1);S.itemCfg[c.id]={v};applyItemCfg();save();toast(`${c.name} atualizado.`);render();break}
-    case 'gtog':S.games[b].on=!S.games[b].on;save();render();toast(`${b==='roleta'?'Roleta':'Coinflip'} ${S.games[b].on?'ligado':'desligado'}.`);break;
-    case 'gsave':S.games[b].max=Math.max(1,Math.round(+$('#gm-'+b).value||1));save();toast('Aposta máxima guardada.');break;
-    case 'ubal':if(b==='me'){const v=Math.round(+$('#ub-me').value||0);tx('admin','Ajuste do administrador',v-S.bal)}else{S.users[+b].bal=Math.round(+$('#ub-'+b).value||0);save()}toast('Saldo atualizado.');render();break;
-    case 'udel':{const u=S.users[+b];S.users.splice(+b,1);save();toast(`${u.n} removido.`);render();break}
-    case 'uban':{const u=S.users[+b];u.ban=!u.ban;save();toast(`${u.n} ${u.ban?'banido':'reativado'}.`);render();break}
-    case 'cfsave':S.cfg.fee=Math.max(0,+$('#cf-fee').value||0);S.cfg.sell=Math.min(100,Math.max(1,+$('#cf-sell').value||90));S.cfg.welcome=Math.max(0,Math.round(+$('#cf-wel').value||0));S.cfg.daily=S.cfg.daily.map((d,i)=>Math.max(0,Math.round(+$('#cf-d'+i).value||0)));save();toast('Configuração guardada.');break;
-    case 'vipsave':{const nv=S.vip.map((l,i)=>({n:l.n,min:i?Math.max(0,Math.round(+$('#vm-'+i).value||0)):0,mult:Math.max(1,+$('#vx-'+i).value||1),disc:Math.max(0,+$('#vd-'+i).value||0)}));for(let i=1;i<nv.length;i++)if(nv[i].min<=nv[i-1].min)return toast('Cada nível tem de começar acima do anterior.',1);S.vip=nv;save();toast('Níveis VIP guardados.');render();break}
-    case 'resettimers':S.lastDaily=0;S.lastFree=0;save();toast('Diário e caixa grátis disponíveis outra vez.');hdr();break;
-    case 'resetall':if(!UI.confirmReset){UI.confirmReset=true;render();break}try{localStorage.removeItem(KEY)}catch(e){}S=DEF();applyItemCfg();UI.confirmReset=false;UI.route='inicio';render();renderChat();toast('Dados da demo apagados.');break;
+    case 'asave':{const o=RAR.map((_,i)=>+$(`#ao-${b}-${i}`).value||0);const s=o.reduce((x,y)=>x+y,0);if(Math.abs(s-100)>.001)return toast(`As probabilidades somam ${+s.toFixed(2)}%. Têm de somar 100%.`,1);adm('/api/admin/case',{id:b,odds:o,price:+$(`#ap-${b}`).value||0},`${S.cases.find(x=>x.id===b).name} atualizado.`);break}
+    case 'isave':{const v=Math.round(+$('#iv-'+b).value||0);if(v<1)return toast('O valor tem de ser maior que zero.',1);adm('/api/admin/item',{id:+b,base:v},`${CAT[+b].name} atualizado.`);break}
+    case 'gtog':adm('/api/admin/game',{key:b,on:!S.games[b].on},`${b==='roleta'?'Roleta':'Coinflip'} ${S.games[b].on?'desligado':'ligado'}.`);break;
+    case 'gsave':adm('/api/admin/game',{key:b,max:+$('#gm-'+b).value||1},'Aposta máxima guardada.');break;
+    case 'ubal':{const u=S.users[+b];adm('/api/admin/user',{id:u.id,bal:Math.round(+$('#ub-'+b).value||0)},'Saldo atualizado.');break}
+
+    case 'uban':{const u=S.users[+b];adm('/api/admin/user',{id:u.id,ban:!u.ban},`${u.n} ${u.ban?'reativado':'banido'}.`);break}
+    case 'cfsave':adm('/api/admin/config',{cfg:{fee:+$('#cf-fee').value||0,sell:+$('#cf-sell').value||90,welcome:Math.round(+$('#cf-wel').value||0),daily:S.cfg.daily.map((d,i)=>Math.round(+$('#cf-d'+i).value||0))}},'Configuração guardada.');break;
+    case 'vipsave':{const nv=S.vip.map((l,i)=>({n:l.n,min:i?Math.max(0,Math.round(+$('#vm-'+i).value||0)):0,mult:Math.max(1,+$('#vx-'+i).value||1),disc:Math.max(0,+$('#vd-'+i).value||0)}));adm('/api/admin/vip',{vip:nv},'Níveis VIP guardados.');break}
+    case 'resettimers':adm('/api/admin/timers',{},'Diário e caixa grátis disponíveis outra vez.');break;
+
   }
 });
 document.addEventListener('submit',e=>{
   e.preventDefault();const f=e.target;
   if(f.id==='authForm')doAuth(f);
   else if(f.id==='sellForm')doSell(f);
-  else if(f.id==='supForm'){if(!$('#supMsg').value.trim())return;toast(`Pedido #${Math.floor(rand(1000,9999))} enviado. Respondemos em 24 horas.`);f.reset()}
-  else if(f.id==='addUser'){const n=$('#au-n').value.trim();if(!n)return;if(S.users.some(u=>u.n.toLowerCase()===n.toLowerCase())){toast('Já existe um utilizador com esse nome.',1);return}S.users.push({n,bal:Math.max(0,Math.round(+$('#au-b').value||0)),wag:Math.max(0,Math.round(+$('#au-w').value||0)),items:0,ban:false});save();toast(`${n} adicionado.`);render()}
-  else if(f.id==='chatForm'){const v=$('#chatIn').value.trim();if(!v)return;const name=logged()?S.acct.name:'convidado';pushMsg(S.room,{u:name,t:Date.now(),txt:v,me:1,adm:S.role==='admin'});$('#chatIn').value=''}
+  else if(f.id==='supForm'){const m=$('#supMsg').value.trim();if(!m)return;api('/api/support','POST',{subject:$('#supSub').value,msg:m}).then(r=>{toast(`Pedido #${r.id} enviado. Respondemos em 24 horas.`);f.reset()}).catch(e=>toast(e.message,1))}
+
+  else if(f.id==='chatForm'){const v=$('#chatIn').value.trim();if(!v)return;if(!logged())return openAuth('reg');$('#chatIn').value='';api('/api/chat','POST',{room:S.room,txt:v}).then(()=>poll(true)).catch(e=>{toast(e.message,1);$('#chatIn').value=v})}
 });
 document.addEventListener('input',e=>{
   const t=e.target;
@@ -904,45 +914,20 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();docume
 function refreshHero(){if(UI.route!=='inicio')return;const h=$('#hero');if(!h)return;const tmp=document.createElement('div');tmp.innerHTML=P.inicio();h.replaceWith(tmp.querySelector('#hero'))}
 
 /* ---------- relógio ---------- */
-const onlineN=()=>S.users.filter(u=>!u.ban).length+(logged()?1:0);let online=onlineN(),tickN=0;
+const onlineN=()=>Math.max(S.online||0,logged()?1:0);let tickN=0;const SETTLING={};
 setInterval(()=>{
   const now=Date.now();tickN++;
-  document.querySelectorAll('[data-ends]').forEach(el=>{const ms=+el.dataset.ends-now;el.textContent=ms>0?cd(ms):'terminado'});
+  document.querySelectorAll('[data-ends]').forEach(el=>{const ms=+el.dataset.ends-now;el.textContent=ms>0?cd(ms):'a terminar…'});
   document.querySelectorAll('[data-daily]').forEach(el=>{el.textContent=dailyReady()?'pronto':cd(DAY-(now-S.lastDaily))});
   if(tickN%5===0)document.querySelectorAll('[data-ago]').forEach(el=>el.textContent=ago(+el.dataset.ago));
-  let changed=false,mineChanged=false;
-  for(const x of S.listings.slice()){
-    if(x.type==='leilao'&&x.ends>now&&x.seller!=='me'||x.type==='leilao'&&x.seller==='me'&&x.ends>now){
-      if(Math.random()<(x.top==='me'?.012:.02)){
-        const nb=x.bids?Math.ceil(x.price*1.06)+1:x.price;
-        if(x.top==='me'){tx('market',`Lance devolvido · ${CAT[x.it.id].name}`,x.price);notify(`Foste ultrapassado no leilão de ${nm(x.it)}.`);toast('Foste ultrapassado num leilão. As fichas voltaram.',1)}
-        x.price=nb;x.bids++;x.top=pick(sellers());changed=true;if(x.seller==='me')mineChanged=true;
-      }
-    }
-    if(x.seller==='me'&&x.type==='fixo'&&Math.random()<(x.price<=val(x.it)*1.25?.035:.004)){
-      const net=Math.round(x.price*(1-myFee()/100));S.listings.splice(S.listings.indexOf(x),1);
-      tx('market',`Venda · ${nm(x.it)}`,net);notify(`Vendeste ${nm(x.it)} por ◆ ${fmt(x.price)}.`);toast(`Vendeste um item por ◆ ${fmt(x.price)}`);changed=mineChanged=true;continue;
-    }
-    if(x.ends<=now){
-      S.listings.splice(S.listings.indexOf(x),1);changed=true;
-      if(x.type==='leilao'&&x.top==='me'){x.it.t=Date.now();S.inv.push(x.it);tx('item',`Leilão ganho · ${nm(x.it)}`,0);notify(`Ganhaste o leilão de ${nm(x.it)}.`);toast('Ganhaste um leilão!')}
-      if(x.seller==='me'){mineChanged=true;if(x.type==='leilao'&&x.bids){const net=Math.round(x.price*(1-myFee()/100));tx('market',`Leilão vendido · ${CAT[x.it.id].name}`,net);notify(`O teu leilão terminou: ◆ ${fmt(x.price)}.`)}else{S.inv.push(x.it);notify(`O teu anúncio de ${CAT[x.it.id].name} terminou sem venda.`)}}
-      else S.listings.push(newListing());
-    }
-  }
-  if(changed){save();if(UI.route==='market'&&!UI.spinning){if(mineChanged&&UI.mtab==='vender')render();else if(document.activeElement?.closest?.('#mlist')==null)refresh('mlist',mlistHTML)}if(UI.route==='inicio')refresh('endl',endingHTML)}
+  const n=onlineN();$('#online').textContent=n;document.querySelectorAll('[data-online]').forEach(el=>el.textContent=n);document.querySelectorAll('[data-onlinelbl]').forEach(el=>el.textContent=n===1?'jogador online':'jogadores online');
+  if(S.listings.some(x=>x.ends<=now&&!SETTLING[x.id])){S.listings.forEach(x=>{if(x.ends<=now)SETTLING[x.id]=1});setTimeout(()=>poll(true),900)}
 },1000);
-setInterval(()=>{
-  const p=botPull(true);if(!p)return;save();FEED.unshift(p);FEED.length=Math.min(FEED.length,14);
-  const box=$('#pulls');if(box){box.insertAdjacentHTML('afterbegin',pullHTML(p));while(box.children.length>14)box.lastElementChild.remove()}
-},5200);
-setInterval(()=>{
-  const room=Math.random()<.7?S.room:pick(Object.keys(CHAT)),m=botMsg(room);if(m)pushMsg(room,m);
-  online=onlineN();$('#online').textContent=online;document.querySelectorAll('[data-online]').forEach(el=>el.textContent=online);document.querySelectorAll('[data-onlinelbl]').forEach(el=>el.textContent=online===1?'jogador online':'jogadores online');
-},6500);
+let pollN=0;
+setInterval(()=>{pollN++;const chat=document.body.classList.contains('chat-open');if(chat||pollN%3===0)poll()},7000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll(true)});
 setInterval(()=>{if(UI.route==='inicio'&&!$('#ov').innerHTML&&!document.querySelector('.hero:hover')){UI.slide=(UI.slide+1)%2;refreshHero()}},9000);
 window.addEventListener('resize',()=>{if(UI.route==='jogos'&&UI.game==='roleta'&&!UI.spinning)setRoulette(2*15+ORDER.indexOf(UI.rlHist[0]),false)});
 
-if(location.hash==='#admin'&&S.role!=='admin')setRole('admin');
-render();renderChat();
+render();renderChat();fullSync();
 })();
