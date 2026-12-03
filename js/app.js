@@ -169,6 +169,7 @@ function DEF(){
   users:[],listings:[],ext:[],board:[],online:0
   };
 }
+(function(){const st=document.createElement('style');st.textContent='.vb{display:inline-block;font-size:11px;font-weight:600;line-height:1;padding:3px 7px;border-radius:999px;border:1px solid var(--v,#c98a5a);color:var(--v,#c98a5a);vertical-align:middle;margin-left:4px;letter-spacing:.02em;white-space:nowrap}.vb.adm{--v:#ff5d73;background:rgba(255,93,115,.12)}';document.head.appendChild(st)})();
 let S=DEF();
 const BASE=CAT.map(c=>c.base);
 const API='https://ff15-api.700x09.workers.dev';
@@ -324,16 +325,17 @@ function pills(){
   <div class="pl c-gold"><span class="ic">★</span><div class="pc"><b>${nx?fmt(nx.min-S.wag):'Máx.'}</b><span class="t">${nx?'para '+nx.n:'VIP '+v.n}</span></div></div>
   ${onl}`;
 }
-function pullHTML(p){return `<div class="pull">${card(p.it)}<div class="who"><span class="a" style="background:${colOf(p.u)}">${esc(p.u[0].toUpperCase())}</span><span>${esc(p.u)}</span></div><div class="ago" data-ago="${p.t}">${ago(p.t)}</div></div>`}
+const rankB=(tw,adm)=>adm?'<span class="vb adm">Admin</span>':`<span class="vb" style="--v:${vipColor(tw||0)}">${vipOf(tw||0).n}</span>`;
+function pullHTML(p){return `<div class="pull">${card(p.it)}<div class="who"><span class="a" style="background:${colOf(p.u)}">${esc(p.u[0].toUpperCase())}</span><span>${esc(p.u)}</span>${rankB(p.tw,p.adm)}</div><div class="ago" data-ago="${p.t}">${ago(p.t)}</div></div>`}
 function endingHTML(){
   const l=S.listings.filter(x=>x.type==='leilao').sort((a,b)=>a.ends-b.ends).slice(0,4);
   return l.map(x=>{const c=CAT[x.it.id];return `<button class="endi" data-act="go:market:leiloes"><div class="thumb">${card(x.it)}</div><div><b>${esc(nm(x.it))}</b><span class="r${c.r} rc" style="font-size:14px">${RAR[c.r].n}${x.bids?` · ${x.bids} lances`:''}</span><div class="mono" style="font-size:17px;margin-top:4px">${fmt(x.price)} ◆</div><div class="ends" data-ends="${x.ends}">${cd(x.ends-Date.now())}</div></div></button>`}).join('')||'<div class="empty">Sem leilões a acabar.</div>';
 }
-function board(){return S.board.map(b=>({n:b.n,wag:b.wag,tw:b.tw,items:b.items,me:b.me}))}
+function board(){return S.board.map(b=>({n:b.n,wag:b.wag,tw:b.tw,adm:b.adm,items:b.items,me:b.me}))}
 function podium(){
   const b=board();if(!b.length)return '<p class="mut empty">Ainda sem jogadores. Os utilizadores aparecem aqui assim que existirem.</p>';
   while(b.length<3)b.push({n:'—',wag:0,items:0,empty:1});const t=[b[1],b[0],b[2]],cls=['p2','p1','p3'],num=[2,1,3];
-  return `<div class="podium">${t.map((u,i)=>`<div class="pod ${cls[i]}"><div class="pa" style="background:${colOf(u.n)}">${esc(u.n[0].toUpperCase())}</div><div class="pn">${esc(u.n)}</div><div class="ps">◆ ${fmt(u.wag)} apostados</div><div class="blk">${num[i]}</div></div>`).join('')}</div>`;
+  return `<div class="podium">${t.map((u,i)=>`<div class="pod ${cls[i]}"><div class="pa" style="background:${colOf(u.n)}">${esc(u.n[0].toUpperCase())}</div><div class="pn">${esc(u.n)}${u.empty?'':' '+rankB(u.tw,u.adm)}</div><div class="ps">◆ ${fmt(u.wag)} apostados</div><div class="blk">${num[i]}</div></div>`).join('')}</div>`;
 }
 
 P.cofres=()=>{
@@ -452,7 +454,7 @@ function txTable(t){
 P.ranking=()=>{
   const b=board();
   return `<section><div class="eyebrow">Leaderboard</div><h2 style="margin:8px 0 6px">Ranking semanal</h2><p class="mut">Ordenado pelo total apostado esta semana. Repõe-se à segunda-feira.</p>${podium()}</section>
-  <section><div class="tbl-w"><table><thead><tr><th>#</th><th>Jogador</th><th>VIP</th><th class="num">Apostado</th><th class="num">Itens</th></tr></thead><tbody>${b.map((u,i)=>`<tr ${u.me?'style="background:#161c33"':''}><td class="mono">${i+1}</td><td><span class="who"><span class="a" style="background:${colOf(u.n)}">${esc(u.n[0].toUpperCase())}</span><span>${esc(u.n)}</span></span></td><td><span style="color:${vipColor(u.tw||0)}">${vipOf(u.tw||0).n}</span></td><td class="num">◆ ${fmt(u.wag)}</td><td class="num">${fmt(u.items)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  <section><div class="tbl-w"><table><thead><tr><th>#</th><th>Jogador</th><th>VIP</th><th class="num">Apostado</th><th class="num">Itens</th></tr></thead><tbody>${b.map((u,i)=>`<tr ${u.me?'style="background:#161c33"':''}><td class="mono">${i+1}</td><td><span class="who"><span class="a" style="background:${colOf(u.n)}">${esc(u.n[0].toUpperCase())}</span><span>${esc(u.n)}</span></span></td><td>${rankB(u.tw,u.adm)}</td><td class="num">◆ ${fmt(u.wag)}</td><td class="num">${fmt(u.items)}</td></tr>`).join('')}</tbody></table></div></section>`;
 };
 
 P.vip=()=>{
@@ -813,7 +815,7 @@ function msgHTML(m){
   const tm=new Date(m.t).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'});
   let c='';if(m.card){const k=CAT[m.card.it.id],have=S.inv.some(i=>i.id===k.id);const tagc=m.card.tag==='A PROCURAR'?'#6fd3ff':'var(--gold)';
     c=`<div class="mcard r${k.r}"><div class="sw">${art(k.id)}</div><div style="min-width:0"><span class="lt" style="color:${tagc}">${m.card.tag}</span><b>${esc(nm(m.card.it))}</b><span class="mut" style="font-size:13px"><span class="rc">●</span> ${RAR[k.r].n} · ${have?'Já tens':'Não tens'}</span><div style="margin-top:8px"><button class="btn light sm" data-act="go:market">${m.card.tag==='A PROCURAR'?'Fazer oferta':'Ver no market'}</button></div></div></div>`}
-  return `<div class="msg"><span class="a" style="background:${m.me?'var(--acc)':colOf(m.u)}">${esc(m.u[0].toUpperCase())}</span><div><span class="n">${esc(m.u)}</span>${m.adm?' <span class="tag" style="color:var(--acc)">admin</span>':''}<span class="tm">${tm}</span><div class="tx">${esc(m.txt)}</div>${c}</div></div>`;
+  return `<div class="msg"><span class="a" style="background:${m.me?'var(--acc)':colOf(m.u)}">${esc(m.u[0].toUpperCase())}</span><div><span class="n">${esc(m.u)}</span> ${rankB(m.tw,m.adm)}<span class="tm">${tm}</span><div class="tx">${esc(m.txt)}</div>${c}</div></div>`;
 }
 function renderChat(){
   $('#rooms').innerHTML=ROOMS.map(([k,f,n])=>`<button class="${S.room===k?'on':''}" data-act="room:${k}"><span aria-hidden="true">${f}</span>${n}</button>`).join('');
